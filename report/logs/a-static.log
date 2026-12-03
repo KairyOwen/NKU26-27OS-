@@ -1,0 +1,4 @@
+PASS: modified originals limited to A-owned files: kern/mm/default_pmm.c, kern/mm/pmm.c, kern/process/proc.c, kern/process/switch.S, kern/schedule/sched.c, kern/syscall/syscall.c, kern/trap/trap.c, kern/trap/trapentry.S, user/libs/syscall.c
+PASS: B/C proc.c regions, copy_range/dup_mmap stubs and original tests preserved
+PASS: forkrets, Makefile, formal init, headers and grading files preserved
+NOTE: B/C implementation markers intentionally remain; not full Lab5 completion

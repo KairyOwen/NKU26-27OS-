@@ -1,0 +1,9 @@
++ cc kern/process/proc.c
+kern/process/proc.c:86:28: warning: 'alloc_proc' used but never defined
+   86 | static struct proc_struct *alloc_proc(void);
+      |                            ^~~~~~~~~~
+kern/process/proc.c:87:12: warning: 'init_main' used but never defined
+   87 | static int init_main(void *arg);
+      |            ^~~~~~~~~
++ cc kern/process/switch.S
++ cc kern/schedule/sched.c
