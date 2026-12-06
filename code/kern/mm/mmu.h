@@ -88,5 +88,7 @@
 #define READ_WRITE_EXEC (PTE_R | PTE_W | PTE_X | PTE_V)
 
 #define PTE_USER (PTE_R | PTE_W | PTE_X | PTE_U | PTE_V)
+/* lab5 Challenge 2412101: RSW bit, distinct from genuine read-only mappings. */
+#define PTE_COW 0x100
 
 #endif /* !__KERN_MM_MMU_H__ */

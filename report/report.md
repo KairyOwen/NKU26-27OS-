@@ -10,6 +10,7 @@
 | B 阶段完成日期 | 2026-12-02 |
 | C 阶段完成日期 | 2026-12-03 |
 | 完整实验状态 | 已完成，评分 130/130 |
+| COW Challenge 补充日期 | 2026-12-06，专项通过，修改后原始评分仍为 130/130 |
 
 ### 小组分工
 
@@ -155,12 +156,12 @@ timer 中断重设下一事件并增加 ticks，按 100 次设置当前 need_res
 
 `copy_mm` 区分三种情况：若父进程无 `mm`（内核线程），子进程也置 `mm = NULL`；若 `clone_flags & CLONE_VM`，直接共享父 `mm` 并增加引用计数；否则创建新 `mm`，复制内核页目录，再调用 `dup_mmap`。`lock_mm`/`unlock_mm` 保证复制期间父地址空间不被修改。
 
-`dup_mmap` 遍历父进程 VMA 链表，为每个 VMA 创建同名副本并插入子进程 `mm`。随后逐页查询父页表：对有效页分配新物理页、整页 `memcpy` 复制内容、保持原权限后插入子页表。任何分配失败都返回 `-E_NO_MEM`，由上层回滚已分配资源。
+`dup_mmap` 遍历父进程 VMA 链表，为每个 VMA 创建对应副本并插入子进程 `mm`。最初必做版本逐页复制物理内存；2026-12-06 补充 Challenge 后改为调用 `copy_range(..., share=1)`，共享用户页，将父子原可写页标为只读 COW，首次写时复制。真正只读的页不标 COW。失败时返回错误，由 copy_mm 调用 exit_mmap 清理部分子映射，再回收根表和 mm。
 
 #### 关键实现问题
 
 1. **页表中间节点失败回滚**：`get_pte` 在创建中间页表（level-1/level-0 目录）失败时会回滚已分配的目录页并刷新 TLB。`page_insert` 依赖此机制，避免目录泄漏。
-2. **独立写验证**：`forktest` 通过父子分别修改变量验证复制独立性；`dup_mmap` 的逐页物理复制保证父子数据互不干扰。
+2. **独立写验证**：父子隔离语义保持不变；初版用深复制，当前 COW 版用共享只读与写故障拆分。新增内核 PPN/引用检查和真实 user/cow.c 验证具体机制，而不只凭数据结果推测。
 3. **引用计数与共享 mm**：`CLONE_VM`（`kernel_thread` 使用）通过 `mm_count_inc` 共享地址空间，避免内核线程重复创建页表。
 
 ### 功能模块四：退出、让出与终止
@@ -183,6 +184,20 @@ timer 中断重设下一事件并增加 ticks，按 100 次设置当前 need_res
 2. **僵尸进程不提前 unlink**：`do_exit` 保留进程在哈希表和进程树中的位置，直到 `do_wait` 才 `unhash_proc`/`remove_links`，确保父进程仍能找到僵尸并获取退出码。
 3. **定时器抢占与 kill 的协同**：`spin` 测试中被 kill 的用户进程可能处于忙循环。`timer` 中断每 100 ticks 设置 `need_resched`，Trap 返回路径检查 `PF_EXITING` 后调用 `do_exit`，实现延迟终止。
 4. **SLOB 内存泄漏修复**：`forktest` 的 `init_main` 最终断言 `nr_free_pages_store == nr_free_pages()` 失败，泄漏 3 页。根因是 SLOB 分配器 `slob_free` 仅把释放的小块插回空闲链表，从不将合并后完整的空闲页归还 PMM。修复：在 `slob_free` 中，当合并后的块页对齐且大小恰好为一页、并且由 `kfree` 触发（`size == 0`）时，将其从 SLOB 链表摘下，调用 `__slob_free_pages` 归还物理内存。此修改不影响 `slob_alloc` 自己调用 `slob_free` 添加新页的逻辑（`size == PAGE_SIZE != 0`）。
+
+### Challenge：Copy on Write（2026-12-06 补做）
+
+**负责人：** 张哲宇（2412101），在小组完成必做任务的最新代码上补充，不将本次贡献追记为其他成员此前已完成。
+
+已实现 fork 只读共享、PTE_COW、写故障复制、引用为 1 时免复制恢复、页引用/TLB 维护及 OOM/部分 fork 失败清理。CLONE_VM 仍共享整个 mm。
+
+do_wait 改用 copy_to_user，内核写用户页同样先检查 VMA、拆分 COW、重新取得当前私有页别名后复制，避免修改父子共享页。真正只读 VMA 即使错误标记 COW，也不允许升级可写。
+
+新增 user/cow.c 与 tools/cow_check.c 验证嵌套 fork、父写/子写隔离、内核 wait copyout、只读代码保护、共享 PPN/引用、OOM、跨页写和全部资源恢复。扩展测试曾触发跨页表区间回收断言失败，修复 exit_range 的整表空检查后通过。
+
+详细 spec、状态转换表和图、Dirty COW 相关错误模型及修复、覆盖范围见 [COW 设计与测试](./COW_设计与测试.md)。本内核缺少 GUP/madvise 等原始漏洞条件，仅受控复现“内核旧别名绕过 COW”模型，不声称完整复现 Linux CVE-2016-5195。
+
+问题式提示词见 prompt.md 新增部分；真实证据见 logs/cow-build.log、cow-run.log、cow-result.log 和 cow-grade.log。未伪造 COW 截图，已有四张图片仍为 A 阶段历史证据。
 
 ## 五、测试与验证
 
@@ -233,6 +248,10 @@ timer 中断重设下一事件并增加 ticks，按 100 次设置当前 need_res
 | forktest | OK | 32 次子进程创建/退出/回收，最终物理页完全恢复 |
 
 **Total Score: 130/130**
+
+2026-12-06 COW 最终实现再次运行原始 `make grade GDB=gdb-multiarch`，结果仍为 **130/130**（logs/cow-grade.log）。`bash tools/validate_cow.sh` 的全部内核/用户专项通过，输出 cow pass 与 init check memory pass；最终空闲页 31573 等于该构建基线，kallocated=0 等于基线。这些数值依赖镜像大小，其他构建不必相同。
+
+原框架收尾会进入禁止 initproc 退出的 panic 占位，专项显式识别此已知收尾，不接受其他 panic 或断言失败。原始评分没有添加 COW 分值，Challenge 由额外专项验证。
 
 关键调试记录：
 - `badarg`/`exit` 曾因 `do_wait` 写 `code_store` 未开启 `SSTATUS_SUM` 触发内核 store page fault。修复：在 `do_wait` 及 `copy_to_user`/`copy_from_user` 中临时置位 `SSTATUS_SUM`。

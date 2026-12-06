@@ -205,10 +205,22 @@ out:
 //lab5 function3 YOUR CODE
 int do_pgfault(struct mm_struct *mm, uint32_t error_code, uintptr_t addr)
 {
+    if (mm == NULL) return -E_INVAL;
     int ret = -E_INVAL;
     struct vma_struct *vma = find_vma(mm, addr);
     if (vma == NULL || vma->vm_start > addr) {
         goto failed;
+    }
+    uint32_t required;
+    switch (error_code) {
+    case CAUSE_FETCH_PAGE_FAULT: required = VM_EXEC; break;
+    case CAUSE_LOAD_PAGE_FAULT: required = VM_READ; break;
+    case CAUSE_STORE_PAGE_FAULT: required = VM_WRITE; break;
+    default: return -E_INVAL;
+    }
+    if (!(vma->vm_flags & required)) return -E_INVAL;
+    if ((vma->vm_flags & VM_STACK) && addr < vma->vm_start + PGSIZE) {
+        return -E_INVAL;
     }
     uint32_t perm = PTE_U | PTE_R;
     if (vma->vm_flags & VM_WRITE) {
@@ -224,12 +236,16 @@ int do_pgfault(struct mm_struct *mm, uint32_t error_code, uintptr_t addr)
         goto failed;
     }
     if (*ptep & PTE_V) {
-        goto failed;
+        if (error_code == CAUSE_STORE_PAGE_FAULT && (*ptep & PTE_COW)) {
+            return cow_resolve(mm, addr);
+        }
+        return -E_INVAL;
     }
     struct Page *page = alloc_page();
     if (page == NULL) {
         goto failed;
     }
+    memset(page2kva(page), 0, PGSIZE);
     if (page_insert(mm->pgdir, page, addr, perm) != 0) {
         free_page(page);
         goto failed;
@@ -278,24 +294,9 @@ int dup_mmap(struct mm_struct *to, struct mm_struct *from)
             return -E_NO_MEM;
         }
         insert_vma_struct(to, nvma);
-        uintptr_t start = vma->vm_start, end = vma->vm_end;
-        while (start < end) {
-            pte_t *ptep = get_pte(from->pgdir, start, 0);
-            if (ptep != NULL && (*ptep & PTE_V)) {
-                struct Page *page = pte2page(*ptep);
-                struct Page *npage = alloc_page();
-                if (npage == NULL) {
-                    return -E_NO_MEM;
-                }
-                memcpy(page2kva(npage), page2kva(page), PGSIZE);
-                uint32_t perm = (*ptep & PTE_USER) | PTE_V;
-                if (page_insert(to->pgdir, npage, start, perm) != 0) {
-                    free_page(npage);
-                    return -E_NO_MEM;
-                }
-            }
-            start += PGSIZE;
-        }
+        int ret = copy_range(to->pgdir, from->pgdir,
+                             vma->vm_start, vma->vm_end, 1);
+        if (ret != 0) return ret;
     }
     return 0;
 }
@@ -367,16 +368,71 @@ bool copy_from_user(struct mm_struct *mm, void *dst, const void *src, size_t len
     return 1;
 }
 
+/* lab5 Challenge 2412101: permissions, PTE, refcount and installation form
+ * one non-preemptible transaction on this single-hart teaching kernel. */
+int cow_resolve(struct mm_struct *mm, uintptr_t addr) {
+    if (mm == NULL) return -E_INVAL;
+    bool intr_flag;
+    local_intr_save(intr_flag);
+    int ret = -E_INVAL;
+    struct vma_struct *vma = find_vma(mm, addr);
+    if (vma == NULL || addr < vma->vm_start || !(vma->vm_flags & VM_WRITE)) goto out;
+    if ((vma->vm_flags & VM_STACK) && addr < vma->vm_start + PGSIZE) goto out;
+    uintptr_t va = ROUNDDOWN(addr, PGSIZE);
+    pte_t *ptep = get_pte(mm->pgdir, va, 0);
+    if (ptep == NULL || (*ptep & (PTE_V | PTE_U | PTE_COW)) !=
+                                 (PTE_V | PTE_U | PTE_COW) || (*ptep & PTE_W)) goto out;
+    struct Page *old = pte2page(*ptep);
+    uint32_t perm = ((*ptep & PTE_USER) | PTE_W) & ~PTE_COW;
+    if (page_ref(old) == 1) {
+        *ptep = (*ptep | PTE_W) & ~PTE_COW;
+        tlb_invalidate(mm->pgdir, va);
+        ret = 0;
+        goto out;
+    }
+    assert(page_ref(old) > 1);
+    struct Page *copy = alloc_page();
+    if (copy == NULL) { ret = -E_NO_MEM; goto out; }
+    memcpy(page2kva(copy), page2kva(old), PGSIZE);
+    ret = page_insert(mm->pgdir, copy, va, perm);
+    if (ret != 0) free_page(copy);
+out:
+    local_intr_restore(intr_flag);
+    return ret;
+}
+
 bool copy_to_user(struct mm_struct *mm, void *dst, const void *src, size_t len)
 {
     if (!user_mem_check(mm, (uintptr_t)dst, len, 1))
     {
         return 0;
     }
-    uintptr_t sstatus = read_csr(sstatus);
-    write_csr(sstatus, sstatus | SSTATUS_SUM);
-    memcpy(dst, src, len);
-    write_csr(sstatus, sstatus);
+    if (mm == NULL) { memcpy(dst, src, len); return 1; }
+    uintptr_t addr = (uintptr_t)dst;
+    const char *input = src;
+    while (len != 0) {
+        bool intr_flag;
+        local_intr_save(intr_flag);
+        pte_t *ptep = get_pte(mm->pgdir, addr, 0);
+        int ret = 0;
+        if (ptep == NULL || !(*ptep & PTE_V)) {
+            ret = do_pgfault(mm, CAUSE_STORE_PAGE_FAULT, addr);
+        } else if (*ptep & PTE_COW) {
+            ret = cow_resolve(mm, addr);
+        }
+        ptep = get_pte(mm->pgdir, addr, 0);
+        if (ret != 0 || ptep == NULL ||
+            (*ptep & (PTE_V | PTE_U | PTE_W)) != (PTE_V | PTE_U | PTE_W)) {
+            local_intr_restore(intr_flag);
+            return 0;
+        }
+        size_t bytes = PGSIZE - PGOFF(addr);
+        if (bytes > len) bytes = len;
+        // Resolve first, then acquire the alias; never retain an old shared alias.
+        memcpy((char *)page2kva(pte2page(*ptep)) + PGOFF(addr), input, bytes);
+        local_intr_restore(intr_flag);
+        addr += bytes; input += bytes; len -= bytes;
+    }
     return 1;
 }
 

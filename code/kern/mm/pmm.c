@@ -297,71 +297,69 @@ void unmap_range(pde_t *pgdir, uintptr_t start, uintptr_t end)
     } while (start != 0 && start < end);
 }
 
-void exit_range(pde_t *pgdir, uintptr_t start, uintptr_t end)
-{
+void exit_range(pde_t *pgdir, uintptr_t start, uintptr_t end) {
     assert(start % PGSIZE == 0 && end % PGSIZE == 0);
     assert(USER_ACCESS(start, end));
-
-    uintptr_t d1start, d0start;
-    int free_pt, free_pd0;
-    pde_t *pd0, *pt, pde1, pde0;
-    d1start = ROUNDDOWN(start, PDSIZE);
-    d0start = start;
-    do
-    {
-        // level 1 page directory entry
-        pde1 = pgdir[PDX1(d1start)];
-        // if there is a valid entry, get into level 0
-        // and try to free all page tables pointed to by
-        // all valid entries in level 0 page directory,
-        // then try to free this level 0 page directory
-        // and update level 1 entry
-        if (pde1 & PTE_V)
-        {
-            pd0 = page2kva(pde2page(pde1));
-            // try to free all page tables
-            free_pd0 = 1;
-            do
-            {
-                pde0 = pd0[PDX0(d0start)];
-                if (pde0 & PTE_V)
-                {
-                    pt = page2kva(pde2page(pde0));
-                    // try to free page table
-                    free_pt = 1;
-                    for (int i = 0; i < NPTEENTRY; i++)
-                        if (pt[i] & PTE_V)
-                        {
-                            free_pt = 0;
-                            break;
-                        }
-                    // free it only when all entry are already invalid
-                    if (free_pt)
-                    {
-                        free_page(pde2page(pde0));
-                        pd0[PDX0(d0start)] = 0;
+    // lab5 Challenge 2412101: a VMA range is not the whole parent table.
+    uintptr_t va = start;
+    while (va < end) {
+        pte_t *upper = &pgdir[PDX1(va)];
+        uintptr_t next_upper = ROUNDDOWN(va, PDSIZE) + PDSIZE;
+        if (*upper & PTE_V) {
+            pte_t *middle = KADDR(PDE_ADDR(*upper));
+            uintptr_t cursor = va;
+            while (cursor < end && cursor < next_upper) {
+                pte_t *entry = &middle[PDX0(cursor)];
+                if (*entry & PTE_V) {
+                    pte_t *table = KADDR(PDE_ADDR(*entry));
+                    bool empty = 1;
+                    for (size_t i = 0; i < NPTEENTRY; i++) {
+                        if (table[i] & PTE_V) { empty = 0; break; }
                     }
-                    else
-                    {
-                        free_pd0 = 0;
-                    }
+                    if (empty) { free_page(pde2page(*entry)); *entry = 0; }
                 }
-                d0start += PTSIZE;
-            } while (d0start != 0 && d0start < d1start + PDSIZE && d0start < end);
-            // free level 0 page directory only when all pde0s in it are already invalid
-            if (free_pd0)
-            {
-                free_page(pde2page(pde1));
-                pgdir[PDX1(d1start)] = 0;
+                cursor = ROUNDDOWN(cursor, PTSIZE) + PTSIZE;
             }
+            bool empty = 1;
+            for (size_t i = 0; i < NPDEENTRY; i++) {
+                if (middle[i] & PTE_V) { empty = 0; break; }
+            }
+            if (empty) { free_page(pde2page(*upper)); *upper = 0; }
         }
-        d1start += PDSIZE;
-        d0start = d1start;
-    } while (d1start != 0 && d1start < end);
+        va = next_upper;
+    }
 }
 
 
-//lab5 function3 YOUR CODE 
+//lab5 Challenge 2412101: share=true means private COW, not CLONE_VM sharing.
+int copy_range(pde_t *to, pde_t *from, uintptr_t start, uintptr_t end, bool share) {
+    assert(start % PGSIZE == 0 && end % PGSIZE == 0);
+    assert(USER_ACCESS(start, end));
+    for (; start < end; start += PGSIZE) {
+        pte_t *src = get_pte(from, start, 0);
+        if (src == NULL || !(*src & PTE_V)) continue;
+        struct Page *page = pte2page(*src);
+        uint32_t perm = *src & (PTE_USER | PTE_COW);
+        if (share) {
+            if (perm & PTE_W) perm = (perm & ~PTE_W) | PTE_COW;
+            int ret = page_insert(to, page, start, perm);
+            if (ret != 0) return ret;
+            if (*src & PTE_W) {
+                *src = (*src & ~PTE_W) | PTE_COW;
+                tlb_invalidate(from, start);
+            }
+        } else {
+            struct Page *copy = alloc_page();
+            if (copy == NULL) return -E_NO_MEM;
+            memcpy(page2kva(copy), page2kva(page), PGSIZE);
+            // A deep copy of a COW page is private and writable again.
+            if (perm & PTE_COW) perm = (perm & ~PTE_COW) | PTE_W;
+            int ret = page_insert(to, copy, start, perm);
+            if (ret != 0) { free_page(copy); return ret; }
+        }
+    }
+    return 0;
+}
 
 
 //lab4 2412101: mapping operations; preserve existing removal helper.

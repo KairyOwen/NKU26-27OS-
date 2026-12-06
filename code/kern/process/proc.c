@@ -398,6 +398,7 @@ good_mm:
     proc->pgdir = PADDR(mm->pgdir);
     return 0;
 bad_dup_cleanup_mm:
+    exit_mmap(mm);
     put_pgdir(mm);
 bad_pgdir_cleanup_mm:
     mm_destroy(mm);
@@ -559,10 +560,9 @@ repeat:
     return -E_BAD_PROC;
 found:
     if (code_store != NULL) {
-        uintptr_t sstatus = read_csr(sstatus);
-        write_csr(sstatus, sstatus | SSTATUS_SUM);
-        *code_store = proc->exit_code;
-        write_csr(sstatus, sstatus);
+        if (!copy_to_user(current->mm, code_store, &proc->exit_code, sizeof(int))) {
+            return -E_INVAL;
+        }
     }
     local_intr_save(intr_flag);
     {
