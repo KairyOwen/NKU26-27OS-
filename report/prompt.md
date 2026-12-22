@@ -21,3 +21,25 @@
 > schedule 里如果 pick_next 又选中了 current，还需要 dequeue 吗？请结合 wakeup_proc 和 idle 的特殊处理，补好缺失的 schedule，画出普通进程、idle、阻塞三条路径。怎样临时验证接口，又不占用组员的两个正式调度类？
 
 验证时发现头文件依赖变化，修复与运行结果见报告。后续 RR、Stride 的完整提示词由对应实现者随代码追加。
+
+# Lab6 B 阶段规格与提示词 · 刘梓涵 2410683
+
+## 原始任务提示词
+
+> Lab6 我的 A 部分已经完成并上传 GitHub，前序实验代码、PCB 初始化、时钟中断和通用调度框架都已经补齐，通过了框架专项测试。
+>
+> 仓库地址：https://github.com/KairyOwen/NKU26-27OS-/tree/lab6
+>
+> 请 B 直接在 lab6 分支的现有代码基础上完成 Round-Robin 调度算法，主要修改 code/kern/schedule/default_sched.c，记得将对应 YOUR CODE 替换为自己的学号，并补充实验报告、AI 提示词和运行截图。
+>
+> B 完成之后交给 C 实现 Stride 调度算法和最终集成，保留 RR 实现。评分脚本会同时测试两套调度算法，所以最后由 C 运行完整的 make grade。
+>
+> 具体分工和报告要求已经写在仓库的分工.md 中，大家直接在现有文件上追加即可，不要覆盖前面成员的内容。http://oslab.mobisys.top/lab2026/_book/
+
+## function2 规格与复现提示词
+
+以下根据实际实现和验证步骤整理，供复现使用。Codex 参与了代码编写、测试脚本设计、QEMU 运行与截图、日志核对及报告撰写。
+
+> 从 06273a9 开始，先读分工.md、sched.c、sched.h、proc.h、list.h 和 tools/test_lab6.c。用学号 2410683 标注 function2，实现 RR_scheduler 的五个接口。检查清零后独立初始化的队列，尾插前拒绝重复节点，保留有效余片，超限或耗尽按 rq 上限重置。pick_next 只查看队首，空队列返回 NULL。摘除后恢复节点自环并更新归属和计数。tick 到零只请求调度。请说明 idle 和选中自身由谁处理。
+>
+> 在独立副本中先运行正式 make qemu，再单独调用课程 RR 测试。用两个 PCB 和非默认上限检查队列顺序、计数、余片与到期边界。追踪 priority 前两轮子进程调度，单独启动一次验证重复入队断言。若停在 OpenSBI，检查 QEMU 版本和入口，优先复用本机课程环境。保存真实输出与截图，区分正常结束路径和故意触发的断言。对照 Lab5 同名函数，分析时间片、优先级和多核扩展。保留 A 的内容、Stride 骨架和评分脚本，将完整评分留给 C。
