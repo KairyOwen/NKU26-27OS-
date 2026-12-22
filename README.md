@@ -6,7 +6,7 @@
 
 ## 当前进度
 
-更新日期：2026-11-17。当前推进 **Lab4：进程管理**，A 阶段已完成并上传，接下来由 B、C 顺序接力。
+当前推进 **Lab6 进程调度**。A 已完成框架验证，下一步由 B 实现 RR，C 完成 Stride 和集成。
 
 | 实验分支 | 实验内容 | 已确认进度 | 报告 |
 |---|---|---|---|
@@ -14,8 +14,14 @@
 | [lab2](https://github.com/KairyOwen/NKU26-27OS-/tree/lab2) | 物理内存和页表 | 已完成并提交，原评分 20/20，Buddy 测试和页表/TLB 调试已记录 | [查看报告](https://github.com/KairyOwen/NKU26-27OS-/blob/lab2/report/report.md) |
 | [lab3](https://github.com/KairyOwen/NKU26-27OS-/tree/lab3) | 中断与异常处理 | 已确认 A 阶段提交；B/C 后续集成与完整评分状态待确认 | [查看报告](https://github.com/KairyOwen/NKU26-27OS-/blob/lab3/report/report.md) |
 | [lab4](https://github.com/KairyOwen/NKU26-27OS-/tree/lab4) | 进程管理 | **A 阶段已完成并验证，B/C 待接力；完整实验评分尚未运行** | [查看阶段报告](https://github.com/KairyOwen/NKU26-27OS-/blob/lab4/report/report.md) |
+| [lab5](https://github.com/KairyOwen/NKU26-27OS-/tree/lab5) | 用户进程 | 130/130，已补充 COW 和专项测试 | [报告](https://github.com/KairyOwen/NKU26-27OS-/blob/lab5/report/report.md) |
+| [lab6](https://github.com/KairyOwen/NKU26-27OS-/tree/lab6) | 进程调度 | A 阶段通过临时调度类验证，完整评分待集成 | [报告与截图](https://github.com/KairyOwen/NKU26-27OS-/blob/lab6/report/report.md) |
 
-## Lab4 接力安排
+## Lab6 接力安排
+
+[分工说明](https://github.com/KairyOwen/NKU26-27OS-/blob/lab6/分工.md) · [提示词](https://github.com/KairyOwen/NKU26-27OS-/blob/lab6/report/prompt.md) · [验证日志](https://github.com/KairyOwen/NKU26-27OS-/tree/lab6/report/logs)
+
+## Lab4 接力安排（历史记录）
 
 | 顺序 | 成员 | 工作 | 状态 |
 |---|---|---|---|
@@ -36,4 +42,4 @@ Lab4 入口：[代码](https://github.com/KairyOwen/NKU26-27OS-/tree/lab4/code) 
 
 成员开始接力前先拉取对应实验分支的最新提交，完成本人阶段后提交并推送，再交接下一人。
 
-`main` 首页用于同步进度与提供入口。当前 main 中保留的 code/report 是此前合入的 Lab3 阶段材料；查看或继续 Lab4 请切换到 **lab4 分支**。
+`main` 首页用于同步进度与提供入口。当前 main 中保留的 code/report 是此前合入的 Lab3 阶段材料；继续 Lab6 请切换到 **lab6 分支**。
