@@ -8,7 +8,7 @@
 #define BIG_STRIDE 0x7FFFFFFF
 
 //lab6 function3 2411310
-static int proc_stride_comp(void *a, void *b)
+static int proc_stride_comp_f(void *a, void *b)
 {
     struct proc_struct *p = le2proc(a, lab6_run_pool);
     struct proc_struct *q = le2proc(b, lab6_run_pool);
@@ -30,7 +30,7 @@ static void stride_enqueue(struct run_queue *rq, struct proc_struct *proc)
     if (proc->time_slice <= 0 || proc->time_slice > rq->max_time_slice) {
         proc->time_slice = rq->max_time_slice;
     }
-    rq->lab6_run_pool = skew_heap_insert(rq->lab6_run_pool, &proc->lab6_run_pool, proc_stride_comp);
+    rq->lab6_run_pool = skew_heap_insert(rq->lab6_run_pool, &proc->lab6_run_pool, proc_stride_comp_f);
     proc->rq = rq;
     rq->proc_num++;
 }
@@ -38,7 +38,7 @@ static void stride_enqueue(struct run_queue *rq, struct proc_struct *proc)
 static void stride_dequeue(struct run_queue *rq, struct proc_struct *proc)
 {
     assert(rq->proc_num > 0 && proc->rq == rq);
-    rq->lab6_run_pool = skew_heap_remove(rq->lab6_run_pool, &proc->lab6_run_pool, proc_stride_comp);
+    rq->lab6_run_pool = skew_heap_remove(rq->lab6_run_pool, &proc->lab6_run_pool, proc_stride_comp_f);
     skew_heap_init(&proc->lab6_run_pool);
     proc->rq = NULL;
     rq->proc_num--;

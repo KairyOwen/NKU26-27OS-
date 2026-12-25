@@ -1,0 +1,9 @@
+obj/
+bin/
+*.o
+.qemu.out
+.gdb.in
+cscope*
+tags
+*.swp
+.DS_Store

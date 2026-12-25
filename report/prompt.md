@@ -75,3 +75,7 @@
 > 检查 C 的比较器：skew_heap_merge 判断 comp(a,b)==-1，故返回值必须是 -1/0/1；uint32_t 直接比较无法处理回绕，应改为 int32_t diff = (int32_t)(p->lab6_stride - q->lab6_stride); return (diff > 0) - (diff < 0);，并结合 BIG_STRIDE=0x7FFFFFFF、最大差界 s_max <= BIG_STRIDE < 2^31 论证回绕安全。检查 stride_init 重置 max_time_slice、enqueue 防重复入队断言、dequeue 后 skew_heap_init 清理节点。
 >
 > 在 WSL 中用 QEMU 4.1.1（$HOME/qemu-4.1.1/riscv64-softmmu/qemu-system-riscv64）和 PATH=$HOME/riscv/bin:$PATH 实测：先跑正式 Stride 绑定的 make qemu 记录 priority 的 acc、sched result 和内存检查，再在临时副本切回 RR 跑同环境对照，最后运行未修改的官方 make grade QEMU=... 确认 Total Score: 60/60 和退出码 0。用真实日志和截图更新 C 的报告、提示词、图片与日志链接，如实解释短窗口离散选取比例（可用斜堆模拟对照），最后普通 push 并在独立目录重新克隆 lab6 分支验证可编译、评分通过。
+
+## 最终官方合规核对与目录对齐提示词（2410683）
+
+> 对照课程指导书 lab6_5_labs_requirement.html 与 lab6_2_1_exercises.html 逐条核验当前 lab6 分支。要求：保持 A、B 报告与提示词原文不动；检查所有 lab2–lab6 注释保留且 YOUR CODE 全部替换为对应学号（function1-1 2412101、function1-2 2412101、function2 2410683、function3 2411310）。将 Stride 比较器函数名对齐指导书列出的 static int proc_stride_comp_f。在保留现有 code/ 与 report/ 目录的同时，建立与 code/ 同步的 labcodes/lab6/ 完整目录（含 Makefile 源码、report.md、prompt.md、images/、logs/），确保 report.md 在 labcodes/lab6 下相对链接全部有效，满足“实验报告存放在 labcodes/lab6 目录下”。补充报告中模块一六问速查、RR 优缺点与 Lab5 对比后果、AI 生成结果是否满足 prompt 的分析、lab6_5 要求的 OS 原理对应与未覆盖知识点清单，并引用指导书官方示例输出 sched result: 1 1 2 2 3 说明短窗口比值正常。最后新增 .gitignore 忽略 obj/、bin/，分别在 code/ 和 labcodes/lab6/ 下用官方原版 grade.sh 跑 make grade 验证 60/60，推送后独立克隆复核。
