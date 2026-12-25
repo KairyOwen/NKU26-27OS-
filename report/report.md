@@ -162,3 +162,112 @@ RR 的链表操作均为 O(1)。在单核、固定 n 个持续就绪进程且每
 ## 交给 C
 
 当前绑定保留 `default_sched_class`。以上脚本适用于 B 阶段的 RR 绑定。C 实现 Stride 后请保留 RR，切换绑定并在相同环境重跑 priority，追加两种策略的对照和完整 `make grade` 输出。此处仅验证 RR。
+
+# Lab 6 进程调度 · 模块三 Stride
+
+李镕吉 2411310 ｜ C 阶段 ｜ 集成修复后复测（默认绑定 `stride_scheduler`）
+
+> 集成说明：C 初次推送时远端分支意外变成了无共同祖先的孤立历史，仅剩 5 个文件，丢失了 `Makefile`、RR 实现、构建系统、截图日志，并改动了 `code/tools/grade.sh`。本次通过 `git merge --allow-unrelated-histories` 将远端提交合回 A+B 完整基线（未强推、保留双方提交记录），恢复全部缺失文件与官方原版评分脚本（`grade.sh`、`inject.py`、`test_lab6.c` 均与官方版本一致），保留 C 的斜堆 Stride 主体实现，同时修复了下面说明的回绕比较器与学号标注问题。`code/` 目录对应课程的 `labcodes/lab6`。
+
+## 斜堆与比较器
+
+[Stride 实现](../code/kern/schedule/default_sched_stride.c) 使用课程提供的斜堆组织就绪进程，文件以 `//lab6 function3 2411310` 标注学号。斜堆是支持合并的优先队列，摊还时间复杂度为 O(log n)。五个接口通过 `skew_heap_insert`、`skew_heap_remove` 操作 `lab6_run_pool` 节点，由比较器决定堆序。类名严格写为 `stride_scheduler`，与课程 `tools/test_lab6.c` 的要求一致。
+
+`proc_stride_comp` 以 `lab6_stride` 为键，返回值为规范的 `-1`、`0`、`1`。这里必须返回精确值而不是任意负数：课程 `skew_heap.h` 的 `skew_heap_merge` 用 `if (comp(a, b) == -1)` 判断方向，若返回其他负值会被当作右分支处理。
+
+| 接口 | 操作与约束 |
+|---|---|
+| `stride_init` | 清空斜堆根指针 `lab6_run_pool`、计数归零，并将 `max_time_slice` 设为 `MAX_TIME_SLICE`（与 RR 一致，避免清零队列初始化后余片被重置为 0）。 |
+| `stride_enqueue` | 断言该进程不在当前队列（`proc->rq != rq`，防止重复插入破坏斜堆链接）；余片非正或超上限时重置为 `max_time_slice`；用 `skew_heap_insert` 插入并更新归属和计数。 |
+| `stride_pick_next` | 空堆返回 NULL，只查看不摘除；取根节点对应 PCB，按 `BIG_STRIDE / priority` 增加 stride（`uint32_t` 自然回绕），零权重回退为 1 避免除零。 |
+| `stride_dequeue` | 断言计数与队列归属合法，用 `skew_heap_remove` 摘除，调用 `skew_heap_init` 清理节点指针，清空 `rq` 并将计数减一。 |
+| `stride_proc_tick` | 剩余片为正数时减一，到零只置 `need_resched`，实际切换由框架统一完成。 |
+
+## 权重比例与最大差界
+
+记进程 i 的权重为 `w_i`，步长 `s_i = BIG_STRIDE / w_i`，最大步长 `s_max = BIG_STRIDE / min_priority`。设任意时刻就绪进程的最小、最大 stride 为 `m`、`M`，可以归纳证明不变量 `M − m ≤ s_max`：
+
+- **基例**：初始所有进程 stride 均为 0，`M − m = 0 ≤ s_max`。
+- **归纳步**：设选取前 `M − m ≤ s_max`。`pick_next` 选中堆顶进程 p，其 stride 必为当前最小值 `m`，增加步长 `s_p ≤ s_max` 后，`stride_p_new = m + s_p` 落在区间 `[m, m + s_max]` 内。其余进程 stride 均不小于 `m` 且不大于 `M`，而由归纳假设 `M ≤ m + s_max`，因此选取并更新后全局最大 stride 不超过 `m + s_max`、最小 stride 不小于 `m`，新差值仍不超过 `s_max`。
+
+（注：C 初稿归纳中“p 增加后至多等于原第二大值”的表述不严谨，p 的步长较大时可能越过其他进程；但只要上界仍由 `m + s_max` 控制，差界结论依然成立。）
+
+长期运行下，每次选中按 `1 / w` 推进进度，权重高的进程被更频繁地选中，稳态 CPU 时间份额与 priority 成正比；最大步长上界则保证任意两进程的进度差不会无限拉大。以上结论的成立条件包括：进程持续处于就绪状态、每次选中都能获得完整时间片、优先级在运行期不频繁突变。若进程中途睡眠或被动态改权，其已有 stride 不会自动补偿历史欠账，重新入队后需要一段时间重新收敛。
+
+## 32 位回绕与 BIG_STRIDE
+
+`proc.h` 中 `lab6_stride` 的类型是 `uint32_t`。C 初稿比较器直接比较 `p->lab6_stride < q->lab6_stride`（无符号比较），回绕后新的小数值会被误判为最小进度，导致部分进程被反复选中；C 初稿报告虽声称已按有符号语义比较，代码却并未转换，报告与代码不一致。本次已改为：
+
+```c
+int32_t diff = (int32_t)(p->lab6_stride - q->lab6_stride);
+return (diff > 0) - (diff < 0);
+```
+
+原理：C 语言中两个 `uint32_t` 相减按模 2^32 精确定义（无符号溢出属于定义行为，不是未定义行为），得到回绕后的 32 位位模式；再强制转换为 `int32_t` 后按二补码解释。只要任意两进程的真实 stride 差满足 `|Δ| < 2^31`，这个有符号差值就与未回绕时的真实差完全相等。由上面的差界证明，`Δ ≤ BIG_STRIDE / min_priority ≤ BIG_STRIDE = 0x7FFFFFFF = 2^31 − 1 < 2^31`，因此回绕比较严格安全。
+
+`BIG_STRIDE` 取 `0x7FFFFFFF`（`INT32_MAX`）的选取依据：1）它是 `int32_t` 正半区最大值，天然满足最大步长小于半周期 `2^31` 的回绕安全条件；2）对常见的小整数权重（如 1～5）做整数除法 `BIG_STRIDE / priority` 时商依然很大，除法截断误差极小，且步长本身不会为 0。若把 `BIG_STRIDE` 取得过大（如超过 `2^31`），最大步长可能超过或等于半周期，单差值比较就会出现歧义。
+
+## 绑定与官方评分
+
+`code/kern/schedule/sched.c` 的 `sched_init` 中 `sched_class` 指向 `&stride_sched_class`，RR 的 `default_sched_class` 和全部五个接口完整保留在 `default_sched.c` 中，课程注入脚本 `tools/inject.py` 会在 `sched_init` 末尾直接调用 `test_lab6_rr_scheduler()` 和 `test_lab6_stride_scheduler()`，因此两套类都会被测试。
+
+`code/tools/grade.sh` 已恢复官方原版，未做本地兼容修改。官方脚本默认 `brkfun=readline`：内核跑完 `priority` 并打印 `init check memory pass.` 后，`init_main` 返回触发 `do_exit` 的 `panic("initproc exit.")`，进入 `kmonitor` 调用 `readline("K> ")`，GDB 断点随即命中并由脚本主动结束 QEMU、检查串口日志。此前 C 在脚本中删去 `brkfun` 并加 `sleep 8; kill` 属于非必要改动，恢复原版后验证一次通过。
+
+本机 WSL 中默认的 QEMU 7.0.0 在 `-device loader,file=bin/ucore.img,addr=0x80200000` 参数下会停在 OpenSBI，因此沿用本机已有的 QEMU 4.1.1 实测。在 `code/` 目录执行（日志全文见 [c-grade.log](logs/c-grade.log)）：
+
+```bash
+export QEMU=$HOME/qemu-4.1.1/riscv64-softmmu/qemu-system-riscv64
+make grade QEMU=$QEMU
+```
+
+```text
+lab6 injection complete
+priority:                (3.1s)
+  -check result:                               -RR Scheduler:                             OK
+  -Stride Scheduler:                         OK
+OK
+  -check output:                             OK
+Total Score: 60/60
+```
+
+命令退出码为 0。`RR Scheduler`、`Stride Scheduler`、串口输出检查和 `check output` 全部 OK。
+
+![官方原版 make grade 实际输出：60/60](images/c-grade.png)
+
+## 两种策略对照
+
+两组实验均在同一台机器的 WSL、同一 QEMU 4.1.1 下运行默认 `priority` 程序（权重 1～5，按 `gettime_msec() > 2000` 停止）。
+
+**RR（同环境复测对照，默认绑定临时切回 `default_sched_class` 的临时副本）**
+
+| PID | priority | acc | 相对 P3 比值 | 父进程记录时间（ms） |
+|---:|---:|---:|---:|---:|
+| 3 | 1 | 804000 | 1.00 | 2020 |
+| 4 | 2 | 812000 | 1.01 | 2020 |
+| 5 | 3 | 796000 | 0.99 | 2020 |
+| 6 | 4 | 788000 | 0.98 | 2020 |
+| 7 | 5 | 812000 | 1.01 | 2020 |
+
+`sched result: 1 1 1 1 1`，RR 完全按队列轮转，不读取权重，五个进程 `acc` 基本相等。
+
+**Stride（正式提交版本，`sched_init` 默认绑定 `stride_scheduler`）**
+
+| PID | priority | acc | 相对 P3 比值 | 理论稳态比值 | 实测份额 | 理论份额 |
+|---:|---:|---:|---:|---:|---:|---:|
+| 3 | 1 | 384000 | 1.00 | 1 | 9.57% | 6.67% |
+| 4 | 2 | 612000 | 1.59 | 2 | 15.25% | 13.33% |
+| 5 | 3 | 832000 | 2.17 | 3 | 20.74% | 20.00% |
+| 6 | 4 | 1004000 | 2.61 | 4 | 25.03% | 26.67% |
+| 7 | 5 | 1180000 | 3.07 | 5 | 29.41% | 33.33% |
+
+`sched result: 1 2 2 3 3`，`main: wait pids over`、`init check memory pass.` 均正常出现（完整日志见 [c-run.log](logs/c-run.log)，同环境 RR 对照日志见 [c-rr-compare.log](logs/c-rr-compare.log)）。连续重跑 3 次 Stride，`acc` 比例稳定在 `1 : 1.5～1.6 : 2.05～2.17 : 2.5～2.6 : 3.03～3.12` 区间，高优先级进程稳定获得更多 CPU 时间，不再出现 C 初稿中 PID 6 占比畸高（11.58 倍）的异常。
+
+**为什么实测比例约为 `1 : 1.59 : 2.17 : 2.61 : 3.07` 而不是精确的 `1 : 2 : 3 : 4 : 5`？**
+
+1. **测试窗口内的离散时间片次数很少**：`priority.c` 按墙钟时间 `gettime_msec() > 2000` 让子进程退出，而时钟中断为 100 Hz（`timebase = 100000`），`MAX_TIME_SLICE = 5`（每片约 50 ms）。2 秒内全局只发生约 20～25 次跨进程时间片轮转，样本量远小于稳态收敛所需的选取次数；初始全部进程 `lab6_stride = 0` 的起始暂态和小权重进程每次 ±1 个时间片的量化误差在短窗口内占比很大。
+2. **斜堆选取序列的精确模拟验证**：用与 `skew_heap.h` 及修复后比较器完全相同的逻辑做离线模拟（初始 stride 全 0，权重 1～5），前 20 次选取各进程次数恰为 `2 : 3 : 4 : 5 : 6`（归一化即 `1 : 1.5 : 2 : 2.5 : 3`），第 40 次为 `3 : 5 : 8 : 11 : 13`，第 100 次为 `7 : 13 : 20 : 27 : 33`（归一化 `1 : 1.86 : 2.86 : 3.86 : 4.71`），继续模拟到 100000 次时比值精确收敛到 `1 : 2 : 3 : 4 : 5`。模拟第 20 次的结果与本实验实测比例高度吻合，说明偏差来自短窗口离散效应而非比较器错误。
+3. **总工作量守恒**：三次 Stride 运行的五进程 `acc` 之和约为 4012k，与 RR 对照运行的总和 4012k 相同，说明修复后所有 CPU 计算份额都被公平地分配给了这五个进程，没有空转浪费。此外，五个子进程退出后内存回收正常（`nr_free` 回到预期值，`kallocated=0`），随后出现的 `initproc exit.` 是框架对 `initproc` 退出的固定保护性 panic，与 RR 阶段一致。
+
+![正式 Stride 运行 priority 与内存检查](images/c-run.png)
+
+[构建日志](logs/c-build.log) · [Stride 运行日志](logs/c-run.log) · [同环境 RR 对照日志](logs/c-rr-compare.log) · [官方 make grade 日志](logs/c-grade.log) · [AI 提示词](prompt.md)

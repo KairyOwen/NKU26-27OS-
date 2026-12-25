@@ -43,3 +43,35 @@
 > 从 06273a9 开始，先读分工.md、sched.c、sched.h、proc.h、list.h 和 tools/test_lab6.c。用学号 2410683 标注 function2，实现 RR_scheduler 的五个接口。检查清零后独立初始化的队列，尾插前拒绝重复节点，保留有效余片，超限或耗尽按 rq 上限重置。pick_next 只查看队首，空队列返回 NULL。摘除后恢复节点自环并更新归属和计数。tick 到零只请求调度。请说明 idle 和选中自身由谁处理。
 >
 > 在独立副本中先运行正式 make qemu，再单独调用课程 RR 测试。用两个 PCB 和非默认上限检查队列顺序、计数、余片与到期边界。追踪 priority 前两轮子进程调度，单独启动一次验证重复入队断言。若停在 OpenSBI，检查 QEMU 版本和入口，优先复用本机课程环境。保存真实输出与截图，区分正常结束路径和故意触发的断言。对照 Lab5 同名函数，分析时间片、优先级和多核扩展。保留 A 的内容、Stride 骨架和评分脚本，将完整评分留给 C。
+
+# Lab6 C 阶段规格与提示词 · 李镕吉 2411310
+
+## 原始任务提示词
+
+> Lab6 的 A、B 部分已经完成并上传 GitHub，前序实验代码、PCB 初始化、时钟中断、通用调度框架和 RR 调度算法都已补齐。
+>
+> 仓库地址：https://github.com/KairyOwen/NKU26-27OS-/tree/lab6
+>
+> 请 C 直接在 lab6 分支的现有代码基础上完成 Stride 调度算法，主要修改 code/kern/schedule/default_sched_stride.c 和 code/kern/schedule/sched.c 的绑定，记得将对应 YOUR CODE 替换为自己的学号，并补充实验报告、AI 提示词和运行截图。
+>
+> C 完成之后运行完整的 make grade。保留 RR 实现，评分脚本会同时测试两套调度算法。
+>
+> 具体分工和报告要求已经写在仓库的分工.md 中，大家直接在现有文件上追加即可，不要覆盖前面成员的内容。
+
+## function3 规格与复现提示词
+
+以下根据实际实现和验证步骤整理，供复现使用。
+
+> 从现有 lab6 代码开始，先读分工.md、sched.h、proc.h、skew_heap.h 和 tools/test_lab6.c。用学号 2411310 标注 function3，在 default_sched_stride.c 实现 stride_scheduler 的五个接口。比较器以 lab6_stride 为键；init 清空斜堆根指针；enqueue 重置时间片后插入；pick_next 取根节点并增加 BIG_STRIDE / priority，零权重回退到 1；dequeue 用 skew_heap_remove 摘除；proc_tick 减片到零请求调度。在 sched_init 中将 sched_class 绑到 stride_sched_class，保留 RR 实现和 default_sched_class。
+>
+> 解释权重比例、最大差界的归纳证明及成立条件，说明 32 位无符号回绕为何安全及 BIG_STRIDE 的选取依据。运行 priority 比较 RR 与 Stride 的 acc 分布，记录 make grade 输出。保留 A、B 的内容，追加 C 的报告、日志和截图。
+
+## 集成修复与合并复现提示词（2410683 协助集成修复）
+
+以下为本轮修复远端分支、校正回绕比较器并用官方脚本复测时使用的规格与提示词，用于复现最终交付状态。
+
+> 先核对远端 lab6（27d48f3，仅 5 个文件且无共同祖先）与本地 B 交付（f54fd68，完整 129 文件）的差异。在 f54fd68 所在分支执行 git merge --allow-unrelated-histories --no-commit 保留双方提交记录，不强推；冲突文件按分工边界解决：恢复官方原版 code/tools/grade.sh（不改 inject.py 和 test_lab6.c），恢复 A、B 的 report.md 与 prompt.md 原文且顺序保持 A→B→C。合入 C 的 default_sched_stride.c 主体和 sched.c 的 stride_sched_class 默认绑定，将 //lab6 function3 YOUR CODE 改为学号 2411310。
+>
+> 检查 C 的比较器：skew_heap_merge 判断 comp(a,b)==-1，故返回值必须是 -1/0/1；uint32_t 直接比较无法处理回绕，应改为 int32_t diff = (int32_t)(p->lab6_stride - q->lab6_stride); return (diff > 0) - (diff < 0);，并结合 BIG_STRIDE=0x7FFFFFFF、最大差界 s_max <= BIG_STRIDE < 2^31 论证回绕安全。检查 stride_init 重置 max_time_slice、enqueue 防重复入队断言、dequeue 后 skew_heap_init 清理节点。
+>
+> 在 WSL 中用 QEMU 4.1.1（$HOME/qemu-4.1.1/riscv64-softmmu/qemu-system-riscv64）和 PATH=$HOME/riscv/bin:$PATH 实测：先跑正式 Stride 绑定的 make qemu 记录 priority 的 acc、sched result 和内存检查，再在临时副本切回 RR 跑同环境对照，最后运行未修改的官方 make grade QEMU=... 确认 Total Score: 60/60 和退出码 0。用真实日志和截图更新 C 的报告、提示词、图片与日志链接，如实解释短窗口离散选取比例（可用斜堆模拟对照），最后普通 push 并在独立目录重新克隆 lab6 分支验证可编译、评分通过。
